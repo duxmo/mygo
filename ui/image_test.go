@@ -138,11 +138,10 @@ func TestImageStretchesBetweenInsets(t *testing.T) {
 }
 
 // TestIconWithText: an SVG with text masked by Icon lays its text out
-// with the text stack from inside the mask draw, which the system runs
-// holding its mutex — a plain Shape or GlyphBitmap there deadlocked the
-// whole app (the first inline formula Painter.Icon masked froze it).
-// The text now shapes with ShapeLocked and rasterizes with
-// GlyphBitmapLocked, and the glyph draws in the icon's color.
+// with the text stack from inside the mask draw, which the system ran
+// holding its mutex — Shape or GlyphBitmap there deadlocked the whole app
+// (the first inline formula Painter.Icon masked froze it). Mask now draws
+// without the mutex, and the glyph draws in the icon's color.
 func TestIconWithText(t *testing.T) {
 	const family = "MyGo Test Icon With Text"
 	if err := RegisterFont(goregular.TTF, family); err != nil {

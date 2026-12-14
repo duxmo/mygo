@@ -197,32 +197,15 @@ func (s *SVG) Image(w, h int, current color.Color) *image.RGBA {
 }
 
 func (s *SVG) options(current color.NRGBA, dark bool, sys *text.System) svg.Options {
-	return svg.Options{Current: current, Dark: dark && s.doc.UsesColorScheme(), Fonts: svgFonts{sys: sys}}
-}
-
-// maskOptions is options for a draw closure the text system runs holding
-// its mutex (Painter.Icon's mask): its SVG text shapes with ShapeLocked
-// and rasterizes with GlyphBitmapLocked, both lock-free.
-func (s *SVG) maskOptions(current color.NRGBA, dark bool, sys *text.System) svg.Options {
-	return svg.Options{Current: current, Dark: dark && s.doc.UsesColorScheme(), Fonts: svgFonts{sys: sys, locked: true}}
+	return svg.Options{Current: current, Dark: dark && s.doc.UsesColorScheme(), Fonts: svgFonts{sys}}
 }
 
 // svgFonts lays out and rasterizes the text of SVGs with the system's text
-// stack. locked marks options for a draw closure the system runs holding
-// its mutex (maskOptions): shaping and rasterizing then go through the
-// Locked variants, as a plain Shape or GlyphBitmap would deadlock on the
-// non-reentrant mutex.
-type svgFonts struct {
-	sys    *text.System
-	locked bool
-}
+// stack.
+type svgFonts struct{ sys *text.System }
 
 func (f svgFonts) line(s string, font svg.Font) *text.Line {
-	shape := f.sys.ShapeLocked
-	if !f.locked {
-		shape = f.sys.Shape
-	}
-	l := shape(text.Params{Text: s, NoWrap: true, KeepSpaces: true, Style: text.Style{
+	l := f.sys.Shape(text.Params{Text: s, NoWrap: true, KeepSpaces: true, Style: text.Style{
 		Family: font.Family, Size: float32(font.Size), Weight: font.Weight, Italic: font.Italic, LetterSpacing: float32(font.LetterSpacing),
 	}})
 	if len(l.Lines) == 0 {
@@ -253,17 +236,13 @@ func (f svgFonts) Rasterize(s string, font svg.Font, x, stroke float64) svg.Bitm
 	}
 	var glyphs []glyph
 	var bounds image.Rectangle
-	bitmap := f.sys.GlyphBitmap
-	if f.locked {
-		bitmap = f.sys.GlyphBitmapLocked
-	}
 	for _, g := range line.Glyphs {
 		if g.Object || g.Font == nil {
 			continue
 		}
 		pen := x + float64(line.X+g.X)
 		ix := math.Floor(pen)
-		left, top, w, h, pix := bitmap(g.Font, g.ID, 1, float32(pen-ix), float32(stroke))
+		left, top, w, h, pix := f.sys.GlyphBitmap(g.Font, g.ID, 1, float32(pen-ix), float32(stroke))
 		if w <= 0 || h <= 0 {
 			continue
 		}
@@ -894,7 +873,7 @@ func (p *Painter) Icon(s *SVG, r Rect, c style.Color) {
 	sys := p.e.text
 	gi := sys.Mask(maphash.Bytes(svgSeed, buf[:]), func() (int, int, []byte) {
 		img := image.NewRGBA(image.Rect(0, 0, w, h))
-		s.doc.Draw(img, s.maskOptions(color.NRGBA{A: 255}, dark, sys))
+		s.doc.Draw(img, s.options(color.NRGBA{A: 255}, dark, sys))
 		mask := make([]byte, w*h)
 		for i := range mask {
 			mask[i] = img.Pix[i*4+3]

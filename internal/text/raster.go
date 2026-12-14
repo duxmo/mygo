@@ -713,16 +713,21 @@ func (s *System) TryMask(key uint64, draw func() (w, h int, pix []byte)) GlyphIm
 
 func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) GlyphImage {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e, ok := s.masks[key]; ok {
-		e.used = s.frame
-		return e.GlyphImage
-	}
-	if g, ok := s.transient[key]; ok {
-		s.transientUses.Add(1)
+	if g, ok := s.cachedMask(key); ok {
+		s.mu.Unlock()
 		return g
 	}
-	if _, out := s.outMasks[key]; out {
+	// Draw without the mutex: draw may lay out or rasterize text with this
+	// system itself, as an SVG with <text> does through ui's fonts, which
+	// would deadlock on it.
+	s.mu.Unlock()
+	w, h, pix := draw()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if g, ok := s.cachedMask(key); ok {
+		return g
+	}
+	if w <= 0 || h <= 0 {
 		return GlyphImage{}
 	}
 	last, seen := s.recent[key]
@@ -733,10 +738,6 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 	seenAt := s.frame
 	if lasting {
 		seenAt--
-	}
-	w, h, pix := draw()
-	if w <= 0 || h <= 0 {
-		return GlyphImage{}
 	}
 	var x, y int
 	var ok bool
@@ -780,6 +781,23 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 	return g
 }
 
+// cachedMask is the mask cached under key, or GlyphImage{} with true for
+// one the frame left out, holding the mutex.
+func (s *System) cachedMask(key uint64) (GlyphImage, bool) {
+	if e, ok := s.masks[key]; ok {
+		e.used = s.frame
+		return e.GlyphImage, true
+	}
+	if g, ok := s.transient[key]; ok {
+		s.transientUses.Add(1)
+		return g, true
+	}
+	if _, out := s.outMasks[key]; out {
+		return GlyphImage{}, true
+	}
+	return GlyphImage{}, false
+}
+
 // Unkeep lets the masks cached under keys go as the atlas makes room for
 // the frame being painted (MakeRoom), unless it draws them again first:
 // masks it drew that the frame painted again draws otherwise, which the
@@ -806,17 +824,6 @@ func (s *System) Unkeep(keys []uint64) {
 func (s *System) GlyphBitmap(f *Font, id uint32, scale, dx, stroke float32) (left, top, w, h int, pix []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.GlyphBitmapLocked(f, id, scale, dx, stroke)
-}
-
-// GlyphBitmapLocked is GlyphBitmap without taking the system's mutex, for
-// callers that hold it already: the draw closures of Mask and TryMask run
-// holding it, and an SVG drawn there rasterizes its text with the same
-// stack (ui's svgFonts) — a plain GlyphBitmap from inside would deadlock
-// on the non-reentrant mutex, as the first inline formula Painter.Icon
-// masked froze the app. Calling it without holding the mutex is a race
-// the system cannot catch.
-func (s *System) GlyphBitmapLocked(f *Font, id uint32, scale, dx, stroke float32) (left, top, w, h int, pix []byte) {
 	if f == nil {
 		return
 	}

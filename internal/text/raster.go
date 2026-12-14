@@ -806,6 +806,17 @@ func (s *System) Unkeep(keys []uint64) {
 func (s *System) GlyphBitmap(f *Font, id uint32, scale, dx, stroke float32) (left, top, w, h int, pix []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.GlyphBitmapLocked(f, id, scale, dx, stroke)
+}
+
+// GlyphBitmapLocked is GlyphBitmap without taking the system's mutex, for
+// callers that hold it already: the draw closures of Mask and TryMask run
+// holding it, and an SVG drawn there rasterizes its text with the same
+// stack (ui's svgFonts) — a plain GlyphBitmap from inside would deadlock
+// on the non-reentrant mutex, as the first inline formula Painter.Icon
+// masked froze the app. Calling it without holding the mutex is a race
+// the system cannot catch.
+func (s *System) GlyphBitmapLocked(f *Font, id uint32, scale, dx, stroke float32) (left, top, w, h int, pix []byte) {
 	if f == nil {
 		return
 	}

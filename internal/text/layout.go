@@ -1694,6 +1694,17 @@ func (s *System) Generation() uint64 {
 func (s *System) Shape(p Params) *Layout {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.ShapeLocked(p)
+}
+
+// ShapeLocked is Shape without taking the system's mutex, for callers
+// that hold it already: the draw closures of Mask and TryMask run holding
+// it, and an SVG drawn there lays its text out with the same stack (ui's
+// svgFonts) — a plain Shape from inside would deadlock on the
+// non-reentrant mutex, as the first inline formula Painter.Icon masked
+// froze the app. Calling it without holding the mutex is a race the
+// system cannot catch.
+func (s *System) ShapeLocked(p Params) *Layout {
 	s.takeAppFonts()
 	c := s.layout(p)
 	c.layout.gen = uint32(s.gen)
